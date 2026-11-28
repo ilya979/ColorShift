@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<title>Цветовой сдвиг — мини-игра 8×8</title>
+<title>Цветовой сдвиг — мини-игра</title>
 <style>
   :root { --cell: 56px; }
   * { box-sizing: border-box; }
@@ -13,7 +13,10 @@
   .wrap { display: flex; gap: 24px; padding: 24px; flex-wrap: wrap; justify-content: center; }
   h1 { font-size: 20px; margin: 0 0 8px; font-weight: 600; }
   p.hint { font-size: 13px; color: #9aa0aa; margin: 0 0 16px; max-width: 420px; line-height: 1.5; }
-  #board { display: grid; grid-template-columns: repeat(8, var(--cell)); gap: 3px; user-select: none; }
+  #board { display: grid; grid-template-columns: repeat(var(--n), var(--cell)); gap: 3px; user-select: none; }
+  .sizes { display: flex; gap: 8px; margin-bottom: 12px; }
+  .sizes button { background: #1e222b; border: 1px solid #3d4450; padding: 6px 12px; font-size: 13px; border-radius: 8px; }
+  .sizes button.active { background: #2f6fed; border-color: #2f6fed; }
   .cell {
     width: var(--cell); height: var(--cell); border-radius: 6px; cursor: pointer; position: relative;
     transition: filter .12s, transform .12s, opacity .25s;
@@ -53,10 +56,11 @@
 <body>
 <div class="wrap">
   <div>
-    <h1>Цветовой сдвиг 8×8</h1>
+    <h1 id="title">Цветовой сдвиг 8×8</h1>
+    <div class="sizes" id="sizes"></div>
     <p class="hint">
-      Кликните по клетке — она подсветится. Затем задайте направление: стрелкой на соседней клетке того же
-      ряда/столбца или клавишами ← ↑ → ↓ / WASD. Линия сдвигается, «наехавшие» квадраты смешиваются по RGB,
+      Кликните по клетке — она подсветится. Затем задайте направление: ← / → сдвигают строку, ↑ / ↓ сдвигают столбец
+      (также клавиши A/D и W/S). Линия сдвигается, «наехавшие» квадраты смешиваются по RGB,
       на освободившийся край встаёт новый цвет из 4-цветной палитры. Строки и столбцы, состоящие из квадратов одного цвета,
       уходят с поля и приносят очки. Цель — набрать максимум очков!
     </p>
@@ -71,14 +75,15 @@
     <div class="legend">
       Очки: 100 × длина очищенной линии. Комбо — множитель за несколько линий подряд в одном ходе.<br>
       Смешение цветов: канал нового цвета = среднее двух значений (R,G,B).<br>
-      Клавиши: WASD / стрелки — сдвиг от выделенной клетки, R — новая игра.
+      Клавиши: ← / → — сдвиг строки от выделенной клетки, ↑ / ↓ — сдвиг столбца (аналоги A/D и W/S), R — новая игра.
     </div>
   </div>
 </div>
 <div id="toast"></div>
 
 <script>
-const N = 8;
+let N = 8;            // размер поля: 4, 5, 6 или 8 (выбирается кнопками)
+const SIZES = [4, 5, 6, 8];
 let grid = [];        // grid[r][c] = [r,g,b]
 let moves = 0;
 let score = 0;
@@ -87,6 +92,8 @@ let armed = null;     // {r,c} выбранная клетка
 let busy = false;     // идёт анимация
 
 const boardEl = document.getElementById('board');
+const sizesEl = document.getElementById('sizes');
+const titleEl = document.getElementById('title');
 const movesEl = document.getElementById('moves');
 const mergesEl = document.getElementById('merges');
 const scoreEl = document.getElementById('score');
@@ -103,10 +110,40 @@ function mix(c1, c2) {
 function css(c) { return `rgb(${c[0]},${c[1]},${c[2]})`; }
 function same(c1,c2){ return c1[0]===c2[0] && c1[1]===c2[1] && c1[2]===c2[2]; }
 
+// Клетки подстраиваются под размер поля (чтобы поле всегда было ~470px)
+function applySizeVars() {
+  document.documentElement.style.setProperty('--n', N);
+  document.documentElement.style.setProperty('--cell', Math.floor(470 / N) + 'px');
+  titleEl.textContent = `Цветовой сдвиг ${N}×${N}`;
+  for (const b of sizesEl.children) b.classList.toggle('active', +b.dataset.n === N);
+}
+
+// Кнопки выбора размера поля: 4, 5, 6, 8
+function buildSizeButtons() {
+  sizesEl.innerHTML = '';
+  for (const s of SIZES) {
+    const b = document.createElement('button');
+    b.textContent = `${s}×${s}`;
+    b.dataset.n = s;
+    b.addEventListener('click', () => setSize(s));
+    sizesEl.appendChild(b);
+  }
+}
+
+function setSize(s) {
+  if (s === N) return;
+  N = s;
+  score = 0; moves = 0; bestKeep();
+  newGame();
+}
+
+function bestKeep() {} // рекорд сессии сохраняем при смене размера
+
 function newGame() {
   grid = Array.from({length:N}, () => Array.from({length:N}, randColor));
   moves = 0; armed = null; busy = false;
   mergesEl.textContent = '—';
+  applySizeVars();
   updateStats();
   render();
 }
@@ -142,8 +179,8 @@ function onCellClick(e) {
   const r = +e.currentTarget.dataset.r, c = +e.currentTarget.dataset.c;
   if (!armed) { armed = {r,c}; render(); return; }
   if (armed.r === r && armed.c === c) { armed = null; render(); return; }
-  if (armed.r === r) performShift(r, armed.c < c ? -1 : 1, 'row');
-  else if (armed.c === c) performShift(c, armed.r < r ? -1 : 1, 'col');
+  if (armed.r === r) performShift(r, armed.c < c ? -1 : 1, 'row');   // клик по той же строке -> сдвиг строки
+  else if (armed.c === c) performShift(c, armed.r < r ? -1 : 1, 'col'); // клик по тому же столбцу -> сдвиг столбца
   else { armed = {r,c}; render(); return; }
   armed = null;
 }
@@ -239,20 +276,22 @@ function showToast(text) {
 
 document.addEventListener('keydown', e => {
   if (busy) return;
-  const map = {ArrowLeft:[0,-1], ArrowRight:[0,1], ArrowUp:[-1,0], ArrowDown:[1,0],
-               a:[0,-1], d:[0,1], w:[-1,0], s:[1,0]};
+  // ← / → — сдвиг СТРОКИ, ↑ / ↓ — сдвиг СТОЛБЦА (A/D и W/S — аналоги)
+  const map = {ArrowLeft:['row',-1], ArrowRight:['row',1], ArrowUp:['col',-1], ArrowDown:['col',1],
+               a:['row',-1], d:['row',1], w:['col',-1], s:['col',1]};
   if (e.key === 'r' || e.key === 'к') { newGame(); return; }
   if (!armed) return;
   const m = map[e.key];
   if (!m) return;
-  const [dr,dc] = m;
-  if (dc) performShift(armed.r, dc, 'row');
-  else performShift(armed.c, dr, 'col');
+  const [kind, dir] = m;
+  if (kind === 'row') performShift(armed.r, dir, 'row');  // горизонтальный сдвиг строки
+  else performShift(armed.c, dir, 'col');                 // вертикальный сдвиг столбца
   armed = null;
 });
 
 document.getElementById('newGame').addEventListener('click', newGame);
 
+buildSizeButtons();
 newGame();
 </script>
 </body>
